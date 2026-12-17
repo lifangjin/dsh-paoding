@@ -138,10 +138,12 @@ function collectPluginEntries(ctx, errors) {
  * 读取 tools 服务注册的工具公开名。按下列顺序尝试，任意一步抛错都跳过：
  *   1) t.entries() 若可调用（Map / 迭代器 / 数组 归一化）；
  *   2) t.schemas() 若可调用（返回 [{ name, description, ... }]，全局视图 =
- *      全部已注册工具，含 mcp__<server>__<tool>）；
- *   3) 兜底：只试白名单里的只读枚举方法名（entries/schemas/list/keys/
- *      listKeys），不做正则泛配（避免误调写方法）；
- *   4) 全部失败返回空数组（原因记入 errors）。返回 { names, ok }。
+ *      全部已注册工具，含 mcp__<server>__<tool>）；dsh ≤0.2.x 的枚举口；
+ *   3) t.getAll() 若可调用（返回 ToolDefinition[]）；dsh 0.3.x 起
+ *      schemas()/definitions() 合并为 getAll()，是那一代唯一的全局枚举口；
+ *   4) 兜底：只试白名单里的只读枚举方法名（entries/schemas/getAll/list/
+ *      keys/listKeys），不做正则泛配（避免误调写方法）；
+ *   5) 全部失败返回空数组（原因记入 errors）。返回 { names, ok }。
  */
 function readRegisteredToolNames(ctx, errors) {
   const out = []
@@ -172,20 +174,22 @@ function readRegisteredToolNames(ctx, errors) {
   }
 
   // 1) entries() —— cordis Service 层最直观的枚举口（部分版本存在）
-  // 2) schemas() —— dsh-tools 公开 API 里能枚举“全部已注册工具名”的口
+  // 2) schemas() —— dsh ≤0.2.x 公开 API 里能枚举“全部已注册工具名”的口
+  // 3) getAll() —— dsh 0.3.x 起 schemas()/definitions() 合并后的唯一枚举口
   let acquired = attempt('entries', 'tools.entries()')
   if (!acquired) acquired = attempt('schemas', 'tools.schemas()')
+  if (!acquired) acquired = attempt('getAll', 'tools.getAll()')
 
-  // 3) 兜底：只试白名单里的只读枚举方法名（不做正则泛配）；已在 1)/2) 试过
-  //    的 entries/schemas 由 tried 去重，不会重复调用
+  // 4) 兜底：只试白名单里的只读枚举方法名（不做正则泛配）；已在 1)-3) 试过
+  //    的 entries/schemas/getAll 由 tried 去重，不会重复调用
   if (!acquired) {
-    for (const m of ['entries', 'schemas', 'list', 'keys', 'listKeys']) {
+    for (const m of ['entries', 'schemas', 'getAll', 'list', 'keys', 'listKeys']) {
       if (attempt(m, `tools.${m}()`)) { acquired = true; break }
     }
   }
   // 有服务但枚举口全不可读：同样留痕（区别于「服务可用但工具清单为空」）
   if (!acquired) {
-    errors.push('tools service present but no readable enumeration (entries/schemas/list/keys/listKeys)')
+    errors.push('tools service present but no readable enumeration (entries/schemas/getAll/list/keys/listKeys)')
   }
   return { names: out, ok: acquired }
 }
