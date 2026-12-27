@@ -229,6 +229,34 @@ function persistenceAvailableOf(ctx) {
   }
 }
 
+/**
+ * 工作区主目录读取（两代宿主兼容）：
+ *   - dsh ≤0.3.x：Workspace 直接带 `path` 字符串；
+ *   - dsh 0.4.0+（workspace 存储域 v3）：Workspace.path 移除，工作区改为拥有
+ *     environment，主目录经 `ctx.workspaceRegistry.environments.mainDirectory(
+ *     workspace.defaultEnvironmentId)` 读取（不存在的主目录会抛
+ *     EnvironmentUnknownError，这里捕获返回 null）。
+ * 返回 null 表示无法确定目录（调用方自行过滤/回落）。
+ */
+function workspaceMainDirectoryOf(registry, w) {
+  if (typeof w?.path === 'string' && w.path !== '') return w.path
+  const env = registry?.environments
+  if (
+    env &&
+    typeof env.mainDirectory === 'function' &&
+    typeof w?.defaultEnvironmentId === 'string' &&
+    w.defaultEnvironmentId !== ''
+  ) {
+    try {
+      const dir = env.mainDirectory(w.defaultEnvironmentId)
+      return typeof dir === 'string' && dir !== '' ? dir : null
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
 /** 面板 state 响应统一挂 persistenceAvailable（state / rescan 同一形状）。
  *  slim：工具面瘦身统计（total = 可用工具全集名数、main = 已保存配置下主 agent
  *  有效 allow 计数），按磁盘已保存配置算——state 是序列化视图（blocks 普通对象 /
@@ -531,9 +559,10 @@ export async function apply(ctx) {
           if (url.searchParams.get('discover') === '1') {
             let registryPaths = []
             try {
-              // workspaceRegistry.list() 同步返回注册表实体（{ id, path, ... }）
+              // workspaceRegistry.list() 同步返回注册表实体；主目录两代兼容读取
+              // （≤0.3.x 直接 w.path；0.4.0+ 走 environments.mainDirectory）
               registryPaths = ctx.workspaceRegistry.list()
-                .map((w) => (w && typeof w.path === 'string' && w.path !== '' ? w.path : null))
+                .map((w) => workspaceMainDirectoryOf(ctx.workspaceRegistry, w))
                 .filter(Boolean)
             } catch { /* 注册表不可用：按空名单继续发现 */ }
             let configPaths = []
@@ -558,7 +587,7 @@ export async function apply(ctx) {
               ok: true,
               items: items.map((w) => ({
                 workspaceId: w?.id,
-                path: w?.path,
+                path: workspaceMainDirectoryOf(ctx.workspaceRegistry, w),
                 title: w?.title ?? null,
                 sessionCount: Array.isArray(w?.sessionIds) ? w.sessionIds.length : 0,
               })),
@@ -597,7 +626,7 @@ export async function apply(ctx) {
               ok: true,
               // path 以宿主返回的归一路径为准；title 宿主会兜底成 basename。
               workspace: {
-                path: typeof workspace.path === 'string' && workspace.path !== '' ? workspace.path : path.normalize(path.resolve(wsPath)),
+                path: workspaceMainDirectoryOf(ctx.workspaceRegistry, workspace) ?? path.normalize(path.resolve(wsPath)),
                 title: typeof workspace.title === 'string' && workspace.title !== '' ? workspace.title : null,
               },
               created: existing === undefined,
